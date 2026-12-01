@@ -1,0 +1,115 @@
+================================================================================
+GUÍA DE CONFIGURACIÓN DEL ENTORNO VIRTUAL, INSTALACIÓN DE LIBRERÍAS Y EJECUCIÓN
+Proyecto: Interfaz Gráfica de Control para Escáner 3D
+Autor: Univ. Bayron Ariel Surco Castro
+================================================================================
+
+Este manual explica cómo preparar el entorno virtual en Python, instalar las
+dependencias necesarias y ejecutar la aplicación en Windows mediante el archivo
+lanzador (.bat) incluido en el proyecto.
+
+
+1. REQUISITOS PREVIOS
+--------------------------------------------------------------------------------
+* Sistema Operativo: Windows 10 o Windows 11 (64 bits).
+* Python instalado: Versión 3.11 o 3.12 (64 bits) con la opción "Add Python to
+  PATH" activada durante la instalación.
+* Drivers USB-UART: Controlador CP210x o CH340 instalado en el sistema para la
+  comunicación serie con el microcontrolador ESP32.
+* Carpeta raíz del proyecto ubicada en una ruta sencilla (por ejemplo:
+  C:\Escaner3D\) con los siguientes archivos y carpetas:
+
+  Escaner3D/
+  ├── main.py
+  ├── Iniciar_Escaner3D.bat
+  ├── assets/
+  │   ├── logo_izq.png
+  │   └── logo_der.png
+  ├── coms/
+  │   ├── __init__.py
+  │   └── serial_thread.py
+  ├── gui/
+  │   ├── __init__.py
+  │   ├── control_panel.py
+  │   ├── main_window.py
+  │   └── viewer_3d.py
+  └── processing/
+      ├── __init__.py
+      ├── post_worker.py
+      ├── stl_worker.py
+      └── transform.py
+
+
+2. CREACIÓN DEL ENTORNO VIRTUAL (venv)
+--------------------------------------------------------------------------------
+Un entorno virtual aísla las librerías del proyecto para evitar conflictos con
+otros programas de Python instalados en la computadora.
+
+Paso 1: Abrir la consola en la carpeta del proyecto
+1. Abre la carpeta raíz del proyecto (ej. C:\Escaner3D\) en el Explorador de
+   archivos de Windows.
+2. Haz clic en la barra de direcciones superior, escribe "cmd" y presiona Enter.
+   (La ventana de comandos se abrirá directamente dentro de esa ruta).
+
+Paso 2: Verificar que Python responde correctamente
+Escribe:
+   python --version
+
+Paso 3: Crear el entorno virtual
+Ejecuta el siguiente comando en la misma consola:
+   python -m venv venv
+
+Espera unos segundos hasta que termine. Se creará automáticamente una nueva
+carpeta llamada "venv" dentro de la carpeta del proyecto.
+
+
+3. ACTIVACIÓN DEL ENTORNO E INSTALACIÓN DE LIBRERÍAS
+--------------------------------------------------------------------------------
+Paso 1: Activar el entorno virtual
+Dentro de la consola abierta en la carpeta del proyecto, ejecuta:
+   venv\Scripts\activate
+
+Verificación: Al inicio de la línea de comandos aparecerá "(venv)", por ejemplo:
+   (venv) C:\Escaner3D>
+
+Paso 2: Actualizar el gestor de paquetes pip
+   python -m pip install --upgrade pip
+
+Paso 3: Instalar todas las librerías requeridas
+Ejecuta el siguiente comando (requiere conexión a Internet):
+   pip install PySide6 pyserial numpy pyvista pyvistaqt open3d scipy
+
+Detalle de las librerías instaladas:
+* PySide6   : Interfaz gráfica de usuario (ventanas, controles, hilos y señales).
+* pyserial  : Comunicación serial con el ESP32 y detección automática de puertos COM.
+* numpy     : Operaciones matemáticas y matriciales de coordenadas 3D.
+* pyvista   : Renderizado 3D y lectura/exportación de archivos .ply y .stl.
+* pyvistaqt : Integración del visor 3D dentro de la ventana de PySide6.
+* open3d    : Reconstrucción de malla sólida (Poisson), normales y filtrado.
+* scipy     : Filtrado de mediana y relleno de huecos en el post-procesado.
+
+
+4. EJECUCIÓN DE LA APLICACIÓN CON EL ARCHIVO .BAT
+--------------------------------------------------------------------------------
+Una vez finalizada la instalación de las librerías, ya puedes cerrar el cmd.
+
+1. Abre la carpeta raíz del proyecto (ej. C:\Escaner3D\).
+2. Haz doble clic sobre el archivo "Iniciar_Escaner3D.bat" que ya se encuentra
+   dentro de la carpeta.
+3. El script activará automáticamente el entorno virtual e iniciará la
+   interfaz gráfica del escáner 3D.
+
+Opcional — Acceso directo en el Escritorio:
+* Si deseas abrir el programa desde el Escritorio, haz clic derecho sobre
+  "Iniciar_Escaner3D.bat" > Enviar a > Escritorio (crear acceso directo).
+  (No muevas el archivo original fuera de la carpeta del proyecto).
+
+
+5. NOTAS IMPORTANTES PARA TRASLADAR EL PROYECTO A OTRA PC
+--------------------------------------------------------------------------------
+* Mantén siempre "Iniciar_Escaner3D.bat" en la misma carpeta raíz que "main.py".
+* Si trasladas el proyecto a otra PC junto con la carpeta "venv" ya creada,
+  puedes probar ejecutar directamente "Iniciar_Escaner3D.bat". Si llegara a
+  presentar algún error de ruta o compatibilidad en la nueva PC, elimina la
+  carpeta "venv" y repite los pasos 2 y 3 para generar un entorno limpio.
+================================================================================

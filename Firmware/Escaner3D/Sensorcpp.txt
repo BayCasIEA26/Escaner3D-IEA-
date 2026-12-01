@@ -1,0 +1,187 @@
+#include "Sensors.h"
+
+// Instancias estáticas de los objetos de los sensores
+static Adafruit_VL53L0X lox1 = Adafruit_VL53L0X();
+static Adafruit_VL53L0X lox2 = Adafruit_VL53L0X();
+
+// ============================================================================
+// TABLAS DE CALIBRACIÓN POR INTERPOLACIÓN LINEAL
+// ============================================================================
+
+const float y_tabla[N_TABLA] = {
+  100, 105, 110, 115, 120, 125, 130, 135, 140, 145,
+  150, 155, 160, 165, 170, 175, 180, 185, 190, 195,
+  200, 205, 210, 215, 220, 225, 230, 235, 240, 245,
+  250, 255, 260, 265, 270, 275, 280, 285, 290, 295,
+  300
+};
+
+const float x_tabla1[N_TABLA] = {
+  114.674, 120.738, 125.248, 129.268, 134.383, 138.781, 142.874, 148.073, 152.191, 157.252,
+  161.994, 166.910, 171.430, 176.460, 181.607, 186.338, 191.718, 196.139, 200.348, 205.898,
+  210.579, 215.501, 220.373, 225.015, 230.272, 235.098, 240.817, 245.701, 251.847, 256.650,
+  262.793, 268.081, 272.861, 277.377, 282.917, 287.303, 292.214, 297.762, 302.644, 307.487,
+  312.331
+};
+
+const float x_tabla2[N_TABLA] = {
+  106.231, 111.006, 116.671, 121.229, 126.770, 131.912, 137.060, 142.349, 147.145, 151.465,
+  156.548, 161.880, 166.462, 171.449, 175.711, 180.545, 183.882, 188.179, 191.963, 196.517,
+  200.757, 205.054, 209.871, 213.138, 218.143, 223.132, 227.333, 232.870, 237.879, 242.895,
+  248.076, 254.353, 258.273, 262.558, 269.195, 272.427, 278.494, 285.113, 289.060, 294.959,
+  300.522
+};
+
+// ============================================================================
+// FUNCIONES AUXILIARES INTERNAS DE FILTRADO Y CALIBRACIÓN
+// ============================================================================
+
+// 1. MEDIANA DE UN CONJUNTO DE MUESTRAS
+static float calcularMediana(float *datos, int n) {
+  float temp[MEDIAN_N];
+  for (int i = 0; i < n; i++) temp[i] = datos[i];
+
+  for (int i = 0; i < n - 1; i++) {
+    for (int j = i + 1; j < n; j++) {
+      if (temp[j] < temp[i]) {
+        float aux = temp[i];
+        temp[i] = temp[j];
+        temp[j] = aux;
+      }
+    }
+  }
+  return temp[n / 2];
+}
+
+// 2. MEDIA RECORTADA ALREDEDOR DE LA MEDIANA
+static float mediaRecortada(float *datos, int n, float tolerancia) {
+  float mediana = calcularMediana(datos, n);
+
+  float suma = 0.0;
+  int cuenta = 0;
+  for (int i = 0; i < n; i++) {
+    if (fabs(datos[i] - mediana) <= tolerancia) {
+      suma += datos[i];
+      cuenta++;
+    }
+  }
+
+  if (cuenta < MIN_MUESTRAS_COHERENTES) {
+    return -1.0;
+  }
+  return suma / cuenta;
+}
+
+// 3. CALIBRACIÓN POR INTERPOLACIÓN LINEAL
+static float aplicarInterpolacion(float x, const float *x_tbl) {
+  if (x < x_tbl[0] || x > x_tbl[N_TABLA - 1]) {
+    return -1.0;
+  }
+
+  for (int i = 0; i < N_TABLA - 1; i++) {
+    if (x >= x_tbl[i] && x <= x_tbl[i + 1]) {
+      float x1 = x_tbl[i];
+      float x2 = x_tbl[i + 1];
+      float y1 = y_tabla[i];
+      float y2 = y_tabla[i + 1];
+
+      return y1 + ((x - x1) * (y2 - y1)) / (x2 - x1);
+    }
+  }
+  return -1.0;
+}
+
+// ============================================================================
+// IMPLEMENTACIÓN DE FUNCIONES PÚBLICAS
+// ============================================================================
+
+bool initSensors() {
+  Wire.begin(I2C_SDA, I2C_SCL);
+  
+  pinMode(XSHUT_SENSOR_A, OUTPUT);
+  pinMode(XSHUT_SENSOR_B, OUTPUT);
+
+  digitalWrite(XSHUT_SENSOR_A, LOW);
+  digitalWrite(XSHUT_SENSOR_B, LOW);
+  delay(10);
+
+  // 1. Inicializar SENSOR 1
+  digitalWrite(XSHUT_SENSOR_A, HIGH);
+  delay(10);
+  if (!lox1.begin()) {
+    Serial.println("ERROR_INIT_SENSOR_1");
+    return false;
+  }
+  lox1.setAddress(LOX1_ADDRESS);
+
+  // 2. Inicializar SENSOR 2
+  digitalWrite(XSHUT_SENSOR_B, HIGH);
+  delay(10);
+  if (!lox2.begin()) {
+    Serial.println("ERROR_INIT_SENSOR_2");
+    return false;
+  }
+  lox2.setAddress(LOX2_ADDRESS);
+
+  return true;
+}
+
+float readRawDistance(int sensorNum) {
+  uint16_t dist = 0;
+  uint8_t status = 0;
+
+  if (sensorNum == 1) {
+    dist = lox1.readRange();
+    status = lox1.readRangeStatus();
+  } else if (sensorNum == 2) {
+    dist = lox2.readRange();
+    status = lox2.readRangeStatus();
+  } else {
+    return -1.0;
+  }
+
+  if (status == 0 && dist > 0 && dist <= MAX_LECTURA_CRUDA_MM) {
+    return (float)dist;
+  }
+  return -1.0;
+}
+
+// PIPELINE PRINCIPAL DE PROCESAMIENTO DE SEÑAL
+float readDistance(int sensorNum) {
+  float buffer[MEDIAN_N];
+
+  // Capturamos las N muestras requeridas (ej. 5 muestras) de forma secuencial
+  for (int i = 0; i < MEDIAN_N; i++) {
+    float z_raw = readRawDistance(sensorNum);
+    
+    // Si alguna lectura individual falla, devolvemos error de hardware (-1.0)
+    if (z_raw < 0) {
+      return -1.0; 
+    }
+    
+    buffer[i] = z_raw;
+    delay(5); // Breve pausa óptica entre disparos consecutivos
+  }
+
+  // ETAPA 2: Media recortada (mediana + promedio de muestras coherentes)[cite: 1]
+  float z_filtrada = mediaRecortada(buffer, MEDIAN_N, TOLERANCIA_RECORTE_MM);
+  if (z_filtrada < 0) {
+    return -1.0; // Descartado por dispersión excesiva / ruido de borde
+  }
+
+  // ETAPA 3: Interpolación lineal (retorna -2.0 si z_filtrada está fuera de la tabla)[cite: 1]
+  float z_final = (sensorNum == 1) ? aplicarInterpolacion(z_filtrada, x_tabla1)
+                                   : aplicarInterpolacion(z_filtrada, x_tabla2);
+
+  if (z_final < 0) {
+    return -2.0; // Fuera del rango útil de calibración
+  }
+
+  return z_final;
+}
+
+//### Resumen de la nueva tabla de códigos negativos que enviará tu ESP32:
+//* **`> 0`** $\rightarrow$ Distancia real en milímetros (Punto válido).
+//* **`-1.0`** $\rightarrow$ Timeout de hardware o fallo de lectura en el bus I2C.
+//* **`-2.0`** $\rightarrow$ Objeto fuera del rango útil de calibración (menor a 100 mm o mayor a 300 mm).
+//* **`-3.0`** $\rightarrow$ Punto fantasma prevenido (el Sensor B superó la altura máxima del objeto).

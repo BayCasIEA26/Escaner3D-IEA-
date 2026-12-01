@@ -1,0 +1,98 @@
+// ============================================================
+// ESCÁNER 3D CON PLATAFORMA ROTATORIA
+// Archivo Principal: Escaner3D.ino
+// Proyecto de Grado — Versión 1.00
+// Autor: Univ. Bayron Ariel Surco Castro
+// Fecha: 2026-11-05
+// Descripción: Programa principal que gestiona la inicialización del sistema,
+//              la comunicación serie NO BLOQUEANTE y la ejecución continua
+//              de la máquina de estados de escaneo.
+// Hardware:
+//   - Microcontrolador: ESP32
+//   - Motores: NEMA 17 ML17A3 (200 pasos/rev) en 1/16 de micropaso
+//   - Drivers: A4988 × 2
+//   - Sensores: VL53L0X × 2 por bus I2C
+// ============================================================
+
+#include <Arduino.h>           // Entorno de programación base
+#include "Config.h"            // Constantes, pines y variables globales
+#include "Motors.h"            // Control de motores y rutina de referencia Z
+#include "Sensors.h"           // Inicialización y lectura de sensores VL53L0X
+#include "CommandHandler.h"    // Intérprete de comandos por puerto serie
+#include "Scanner.h"           // Máquina de estados del proceso de escaneo
+
+// ============================================================
+// BÚFER DE RECEPCIÓN SERIE — Lectura No Bloqueante
+// ============================================================
+// Almacena caracteres recibidos del puerto serie conforme llegan,
+// sin detener el resto del sistema a la espera de un comando completo.
+const int MAX_COMMAND_LENGTH = 64;  // Longitud máxima admitida por línea de comando
+char serialBuffer[MAX_COMMAND_LENGTH];  // Arreglo de almacenamiento temporal
+int bufferIndex = 0;                   // Puntero de escritura actual
+
+// ============================================================
+// FUNCIÓN DE INICIALIZACIÓN — Ejecutada UNA sola vez al encender
+// ============================================================
+void setup() {
+  // Iniciar comunicación serie a velocidad 115200 baudios
+  Serial.begin(115200);
+  
+  // Esperar hasta 3 segundos a que el monitor serie se conecte (útil en conexión USB)
+  while (!Serial && millis() < 3000);
+
+  // Inicializar pines de salida, modos de micropaso y energización de motores
+  initMotors();
+
+  // Inicializar bus I2C y configurar direcciones de los dos sensores VL53L0X
+  // Si falla la comunicación, el sistema entra en bucle de seguridad para evitar
+  // operar sin medición válida.
+  if (!initSensors()) {
+    Serial.println("ERROR_INIT_SENSORS");
+    while (1) {
+      delay(1000);  // Parada indefinida: no se puede escanear sin sensores funcionales
+    }
+  }
+
+  // Notificar al usuario que el sistema está listo para recibir instrucciones
+  Serial.println("SYSTEM_READY");
+}
+
+// ============================================================
+// BUCLE PRINCIPAL — Ejecutado ININTERRUMPIDAMENTE
+// ============================================================
+void loop() {
+  // ----------------------------------------------------------
+  // ETAPA 1: Recepción de Comandos por Puerto Serie
+  // Lee carácter por carácter conforme llega. Al detectar salto
+  // de línea ('\n'), procesa el comando completo.
+  // NO bloquea el movimiento ni la lectura de sensores.
+  // ----------------------------------------------------------
+  while (Serial.available() > 0) {
+    char incomingChar = Serial.read();  // Leer un carácter del búfer de entrada
+
+    // Si llega fin de línea → comando completo recibido
+    if (incomingChar == '\n') {
+      serialBuffer[bufferIndex] = '\0';  // Agregar terminador nulo para formar cadena válida
+      String incomingCmd = String(serialBuffer);  // Convertir a objeto String
+      processCommand(incomingCmd);      // Enviar al módulo de interpretación
+      bufferIndex = 0;                  // Reiniciar índice para el próximo comando
+    }
+    // Ignorar retorno de carro ('\r') para compatibilidad con distintos sistemas
+    else if (incomingChar != '\r') {
+      // Almacenar solo si hay espacio disponible en el búfer
+      if (bufferIndex < MAX_COMMAND_LENGTH - 1) {
+        serialBuffer[bufferIndex++] = incomingChar;
+      } else {
+        // Desbordamiento: reiniciar si el comando excede la longitud máxima
+        bufferIndex = 0;
+      }
+    }
+  }
+
+  // ----------------------------------------------------------
+  // ETAPA 2: Ejecución del Escaneo
+  // Invoca la máquina de estados en cada iteración.
+  // Gestiona mediciones, giros y elevación sin detener la recepción serie.
+  // ----------------------------------------------------------
+  runScanner();
+}

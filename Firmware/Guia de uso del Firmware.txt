@@ -1,0 +1,149 @@
+================================================================================
+GUÍA DE ARQUITECTURA, LIBRERÍAS Y CARGA DE FIRMWARE — ESP32
+Proyecto: Escáner 3D de Perfilado Vertical con Plataforma Rotatoria
+Autor: Univ. Bayron Ariel Surco Castro
+================================================================================
+
+Este manual explica la función de cada archivo que compone el firmware del
+microcontrolador ESP32, las librerías requeridas en Arduino IDE y el
+procedimiento paso a paso para compilar y cargar el programa en la placa.
+
+
+1. ESTRUCTURA Y FUNCIÓN DE CADA ARCHIVO DEL FIRMWARE
+--------------------------------------------------------------------------------
+Para que Arduino IDE compile el proyecto correctamente, todos los archivos
+deben guardarse juntos dentro de una carpeta llamada exactamente "Escaner3D"
+(coincidiendo con el nombre del archivo principal .ino):
+
+  Escaner3D/
+  ├── Escaner3D.ino
+  ├── Config.h
+  ├── Config.cpp
+  ├── Motors.h
+  ├── Motors.cpp
+  ├── Sensors.h
+  ├── Sensors.cpp
+  ├── Scanner.h
+  ├── Scanner.cpp
+  ├── CommandHandler.h
+  └── CommandHandler.cpp
+
+Descripción de cada módulo:
+
+* Escaner3D.ino (Programa principal):
+  Punto de entrada del firmware (setup() y loop()). Inicia la comunicación
+  serial a 115200 baudios, inicializa motores y sensores (deteniendo el sistema
+  por seguridad con "ERROR_INIT_SENSORS" si falla el bus I2C), lee línea por
+  línea los comandos entrantes desde la PC y ejecuta continuamente el ciclo de
+  la máquina de estados del escaneo.
+
+* Config.h y Config.cpp (Configuración y variables globales):
+  - Config.h: Define el mapeo físico de pines del ESP32 (bus I2C, líneas XSHUT,
+    señales STEP/DIR/ENABLE/MS1-MS3 de los drivers A4988 y el fin de carrera
+    ENDSTOP_Z en GPIO 35), las constantes mecánicas (80 pasos/grado y
+    80 pasos/mm a 1/16 de micropaso), los parámetros de velocidad/rampas y la
+    enumeración de estados (SystemState).
+  - Config.cpp: Reserva memoria e inicializa los valores por defecto de las
+    variables compartidas (config_angleStep, config_zStep, config_maxHeight,
+    config_zOffset, currentZ, currentAngle, zReferenciado, etc.).
+
+* Motors.h y Motors.cpp (Control de ejes y homing):
+  Configura las salidas hacia los drivers A4988, fija el micropaso a 1/16,
+  gestiona la energización independiente de cada eje (manteniendo energizado el
+  eje Z al iniciar para evitar que el carro caiga por gravedad), genera los
+  pulsos con perfil de velocidad trapezoidal (moverConRampa) y ejecuta la
+  rutina de búsqueda de origen inferior (ejecutarHomingZ).
+
+* Sensors.h y Sensors.cpp (Gestión, filtrado y calibración de sensores VL53L0X):
+  Inicializa secuencialmente ambos sensores láser mediante sus pines XSHUT
+  para asignarles direcciones I2C distintas (0x30 y 0x31), toma muestras
+  adaptativas, filtra ruido, detecta aristas o cambios bruscos de superficie y
+  aplica interpolación lineal por tramos según las tablas de calibración
+  propias de cada sensor (x_tabla1, x_tabla2 vs. y_tabla).
+
+* Scanner.h y Scanner.cpp (Máquina de estados del escaneo automático):
+  Coordina de forma no bloqueante las etapas del escaneo (SCAN_SUB_HOME ->
+  SCAN_SUB_MEASURE -> SCAN_SUB_ROTATE -> SCAN_SUB_ELEVATE -> SCAN_SUB_COMPLETE),
+  calcula posiciones absolutas en pasos enteros para evitar deriva acumulada,
+  aplica el salto inteligente cuando el Sensor B cubre su banda de 11 mm y
+  transmite las tramas "DATA,..." hacia la interfaz gráfica.
+
+* CommandHandler.h y CommandHandler.cpp (Intérprete de comandos seriales):
+  Valida, limpia y ejecuta las instrucciones enviadas desde la GUI o el Monitor
+  Serie (PING, STATUS, START, PAUSE, RESUME, STOP, HOME, RESET, SET_ANGLE,
+  SET_ZSTEP, SET_HEIGHT, SET_ZOFFSET, ENABLE_THETA, ENABLE_Z, ENABLE_SENSOR_B,
+  MOVE_ROT, MOVE_Z, TEST_SENSOR, TEST_ROT, TEST_Z), bloqueando comandos
+  conflictivos mientras un escaneo está activo.
+
+
+2. LIBRERÍAS Y PAQUETES QUE DEBEN INSTALARSE EN ARDUINO IDE
+--------------------------------------------------------------------------------
+1. Soporte de placas ESP32 (esp32 by Espressif Systems):
+   - Incluye el compilador para ESP32, el núcleo estándar <Arduino.h>, la
+     librería de bus I2C (Wire) y funciones nativas como ESP.restart().
+
+2. Librería Adafruit_VL53L0X (by Adafruit):
+   - Única librería externa de terceros requerida en el código
+     (#include <Adafruit_VL53L0X.h> en Sensors.h) para configurar direcciones
+     I2C y leer distancias de los dos sensores Time-of-Flight VL53L0X.
+
+
+3. CÓMO INSTALAR Y CARGAR EL FIRMWARE AL ESP32 PASO A PASO
+--------------------------------------------------------------------------------
+Paso 1: Instalar el soporte de placas ESP32 en Arduino IDE
+1. Abre Arduino IDE y ve a Archivo > Preferencias.
+2. En el campo "URLs adicionales de gestor de tarjetas", pega la dirección
+   oficial de Espressif (si ya tienes otras URLs, sepáralas con una coma):
+
+   https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+3. Haz clic en Aceptar.
+4. Ve a Herramientas > Placa > Gestor de tarjetas..., escribe "esp32" en el
+   buscador, selecciona "esp32 by Espressif Systems" y pulsa Instalar.
+
+Paso 2: Instalar la librería Adafruit_VL53L0X
+1. En Arduino IDE, abre Programa > Incluir librería > Administrar bibliotecas...
+   (o el icono de libros en la barra lateral izquierda).
+2. Escribe "Adafruit_VL53L0X" en el buscador.
+3. Haz clic en Instalar sobre la librería oficial de Adafruit. Si Arduino IDE
+   pregunta si deseas instalar dependencias adicionales (como Adafruit BusIO),
+   selecciona "Instalar todo".
+
+Paso 3: Abrir el proyecto del firmware
+1. Verifica que los 11 archivos (Escaner3D.ino y los pares .h/.cpp) estén
+   dentro de la carpeta "Escaner3D".
+2. Haz doble clic en "Escaner3D.ino" para abrirlo en Arduino IDE.
+3. Comprueba en la barra superior del editor que aparezcan abiertas todas las
+   pestañas de los módulos (Config.h, Config.cpp, Motors.h, Motors.cpp,
+   Sensors.h, Sensors.cpp, Scanner.h, Scanner.cpp, CommandHandler.h y
+   CommandHandler.cpp).
+
+Paso 4: Configurar placa, puerto y subir el programa al ESP32
+1. Cierra la aplicación Python (GUI) si está abierta, ya que ocupa el puerto
+   COM e impedirá que Arduino IDE suba el código.
+2. Conecta el ESP32 a la PC mediante un cable USB de datos.
+3. En Arduino IDE, ve a Herramientas > Placa > esp32 y selecciona tu modelo
+   (por ejemplo, "ESP32 Dev Module").
+4. Ve a Herramientas > Puerto y elige el puerto COM correspondiente al ESP32
+   (si no aparece, instala el driver USB-UART CP210x o CH340 según el chip de
+   tu placa).
+5. Pulsa el botón Verificar (marca de verificación) para comprobar que el
+   código compila sin errores.
+6. Pulsa el botón Subir (flecha hacia la derecha) para grabar el firmware en el
+   microcontrolador.
+   - Nota: Si en la consola inferior aparece "Connecting........_____....." y
+     no avanza, mantén presionado el botón BOOT (o IO0) en la placa ESP32
+     durante 1 a 2 segundos hasta que inicie el porcentaje de escritura y
+     luego suéltalo.
+
+Paso 5: Verificar el arranque en el Monitor Serie
+1. Una vez completada la carga al 100%, abre Herramientas > Monitor Serie.
+2. Configura la velocidad en la esquina inferior derecha a "115200 baudios" y
+   el ajuste de fin de línea en "Nueva línea (NL)" o "Ambos NL & CR".
+3. Presiona el botón EN / RST del ESP32:
+   - Si ambos sensores VL53L0X están bien conectados, el sistema responderá con:
+     SYSTEM_READY
+   - Si aparece "ERROR_INIT_SENSORS" (o "ERROR_INIT_SENSOR_1" /
+     "ERROR_INIT_SENSOR_2"), revisa las conexiones I2C (SDA=GPIO 21,
+     SCL=GPIO 22) y los pines XSHUT (GPIO 33 y GPIO 32) antes de iniciar la
+     interfaz gráfica de Python.
